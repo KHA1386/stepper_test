@@ -1,0 +1,64 @@
+#include <Arduino.h>
+#include <TMCStepper.h>
+
+// --- Chân nối (theo sơ đồ của bạn) ---
+static constexpr uint8_t PIN_EN      = 4;
+static constexpr uint8_t PIN_STEP    = 5;
+static constexpr uint8_t PIN_DIR     = 8;
+static constexpr uint8_t PIN_UART_TX = 17;  // ESP TX -> (1k) -> RX driver
+static constexpr uint8_t PIN_UART_RX = 18;  // ESP RX <- TX driver
+
+// --- Thông số driver / motor ---
+static constexpr float    R_SENSE        = 0.11f;  // điện trở cảm biến dòng của MKS TMC2209
+static constexpr uint8_t  DRIVER_ADDR    = 0;      // MS1, MS2 để trống
+static constexpr uint16_t RUN_CURRENT_MA = 800;
+static constexpr uint16_t MICROSTEPS     = 16;     // 200 x 16 = 3200 bước/vòng
+static constexpr uint32_t HALF_PERIOD_US = 500;    // ~1000 bước/s, khoảng 19 vòng/phút
+
+static TMC2209Stepper driver(&Serial1, R_SENSE, DRIVER_ADDR);
+
+static void stepMotor(uint32_t steps, bool forward) {
+  digitalWrite(PIN_DIR, forward ? HIGH : LOW);
+  for (uint32_t i = 0; i < steps; i++) {
+    digitalWrite(PIN_STEP, HIGH);
+    delayMicroseconds(HALF_PERIOD_US);
+    digitalWrite(PIN_STEP, LOW);
+    delayMicroseconds(HALF_PERIOD_US);
+  }
+}
+
+void setup() {
+  pinMode(PIN_EN, OUTPUT);
+  pinMode(PIN_STEP, OUTPUT);
+  pinMode(PIN_DIR, OUTPUT);
+  digitalWrite(PIN_EN, HIGH);   // EN tích cực mức thấp: HIGH = tắt driver
+
+  Serial.begin(115200);
+  delay(1000);
+  Serial1.begin(115200, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
+
+  driver.begin();
+  uint8_t ver = driver.version();
+  Serial.printf("TMC2209 version: 0x%02X (dung la 0x21)\n", ver);
+  if (ver != 0x21) {
+    Serial.println("Khong giao tiep duoc UART -> kiem tra TX/RX, VIO, GND, dia chi");
+    while (true) delay(1000);   // dừng, driver vẫn tắt
+  }
+
+  driver.pdn_disable(true);     // dùng chân PDN_UART cho UART
+  driver.I_scale_analog(false); // dùng dòng cài bằng UART, bỏ qua VREF
+  driver.toff(5);
+  driver.rms_current(RUN_CURRENT_MA);
+  driver.microsteps(MICROSTEPS);
+  driver.en_spreadCycle(false); // StealthChop: chạy êm
+
+  digitalWrite(PIN_EN, LOW);    // bật driver
+  Serial.println("San sang. Bat dau kich ban.");
+}
+
+void loop() {
+  stepMotor(200 * MICROSTEPS, true);   // 1 vòng thuận
+  delay(1000);
+  stepMotor(200 * MICROSTEPS, false);  // 1 vòng nghịch
+  delay(1000);
+}
